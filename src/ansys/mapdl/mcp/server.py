@@ -336,10 +336,29 @@ def launcher(argv: list[str] | None = None) -> None:
     if args.transport_type == "stdio":
         asyncio.run(app.run_stdio_async())
     elif args.transport_type == "http":
+        cors_kwargs: dict[str, Any] = {}
+        if cors_origins:
+            from starlette.middleware import Middleware
+            from starlette.middleware.cors import CORSMiddleware
+
+            cors_kwargs = {
+                "middleware": [
+                    Middleware(
+                        CORSMiddleware,
+                        allow_origins=cors_origins,
+                        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                        allow_headers=["*"],
+                        expose_headers=["mcp-session-id"],
+                    )
+                ],
+                # FastMCP's Host/Origin guard runs before this middleware and would 403 them.
+                "allowed_origins": cors_origins,
+            }
         asyncio.run(
             app.run_http_async(
                 transport="http",  # Use streamable HTTP (default)
                 host=args.http_host,
                 port=args.http_port,
+                **cors_kwargs,
             )
         )
