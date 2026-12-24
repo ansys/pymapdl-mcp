@@ -65,24 +65,16 @@ To connect to a *local* MAPDL instance instead of the container:
 Build a standalone image
 ------------------------
 
-To build the MCP server image without Docker Compose, run from the repository root.
-
-On Linux:
+To build the MCP server image without Docker Compose, run from the repository root:
 
 .. code-block:: bash
 
-   export GITHUB_TOKEN="your_token_here"
-   DOCKER_BUILDKIT=1 docker build --secret id=github_token,env=GITHUB_TOKEN \
-     -f docker/Dockerfile -t pymapdl-mcp .
+   docker build -f docker/Dockerfile -t pymapdl-mcp .
 
-On Windows (PowerShell):
+The server runs as the non-root ``ansys`` user (UID 1000) with ``/workspace``
+as its working directory. If you mount a host folder there, make sure UID 1000
+can write to it.
 
-.. code-block:: powershell
-
-   $env:GITHUB_TOKEN = "your_token_here"
-   $env:DOCKER_BUILDKIT = "1"
-   docker build --secret id=github_token,env=GITHUB_TOKEN `
-     -f docker\Dockerfile -t pymapdl-mcp .
 
 Run the standalone container
 ----------------------------
