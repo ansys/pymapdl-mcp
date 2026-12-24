@@ -38,6 +38,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess  # nosec B404
 import tempfile
 from types import SimpleNamespace
@@ -420,6 +421,20 @@ def check_mapdl_installed(ctx: Context) -> ToolResult:
         return _text_result(error_msg)
 
 
+# Header line, then the message lines up to a blank line or the next "***" header.
+_MAPDL_MESSAGE_BLOCK = re.compile(
+    r"\*\*\* (WARNING|ERROR) \*\*\*[^\n]*(?:\n|\Z)(.*?)(?=\n[ \t]*\n|\n[ \t]*\*\*\*|\Z)", re.DOTALL
+)
+
+
+def _parse_mapdl_messages(text: str) -> tuple[list[str], list[str]]:
+    """Return the ``(warnings, errors)`` message blocks found in MAPDL text."""
+    found: dict[str, list[str]] = {"WARNING": [], "ERROR": []}
+    for kind, body in _MAPDL_MESSAGE_BLOCK.findall(text.replace("\r\n", "\n")):
+        found[kind].append(" ".join(line.strip() for line in body.splitlines()).strip())
+    return found["WARNING"], found["ERROR"]
+
+
 @app.tool(tags={REQUIRES_MAPDL_TAG, "command_execution"}, task=True)
 async def run_mapdl_command(
     ctx: Context, cmd: str, comment: str = "", header: str = ""
@@ -440,21 +455,56 @@ async def run_mapdl_command(
     Returns
     -------
     ToolResult
-        Command execution result.
+        Command output, with structured content ``success``, ``warnings``, ``errors``
+        (from MAPDL ``*** WARNING ***`` / ``*** ERROR ***`` blocks or a raised error)
+        and ``output``.
     """
     mapdl, error = _get_mapdl(ctx)
     if error:
         return _text_result(error)
 
     def _work() -> ToolResult:
-        if header:
-            mapdl.com(f"# {header}", mute=True)
-        if comment:
-            for each_line in comment.splitlines():
-                mapdl.com(f"{each_line}", mute=True)
+        try:
+            if header:
+                mapdl.com(f"# {header}", mute=True)
+            if comment:
+                for each_line in comment.splitlines():
+                    mapdl.com(f"{each_line}", mute=True)
 
-        result = mapdl.run(cmd)
-        return _text_result(f"MAPDL command executed successfully: {result}")
+            output = str(mapdl.run(cmd) or "")
+        except Exception as e:
+            logger.error(f"Error executing MAPDL command: {e}")
+            # PyMAPDL raises for many MAPDL warnings too; sort its blocks like normal output.
+            warnings, errors = _parse_mapdl_messages(str(e))
+            if not warnings and not errors:
+                errors = [str(e)]
+            return ToolResult(
+                [TextContent(type="text", text=f"Error executing MAPDL command: {e}")],
+                structured_content={
+                    "success": False,
+                    "warnings": warnings,
+                    "errors": errors,
+                    "output": "",
+                },
+            )
+
+        warnings, errors = _parse_mapdl_messages(output)
+
+        if errors:
+            text = f"MAPDL command reported {len(errors)} error(s): {output}"
+        elif warnings:
+            text = f"MAPDL command executed with {len(warnings)} warning(s): {output}"
+        else:
+            text = f"MAPDL command executed successfully: {output}"
+        return ToolResult(
+            [TextContent(type="text", text=text)],
+            structured_content={
+                "success": not errors,
+                "warnings": warnings,
+                "errors": errors,
+                "output": output,
+            },
+        )
 
     return await run_exclusive(mapdl, "run_mapdl_command", _work)
 

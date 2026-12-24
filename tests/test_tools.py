@@ -26,6 +26,7 @@ from mcp.types import ImageContent, TextContent
 import pytest
 
 from ansys.mapdl.mcp.tools import (
+    REQUIRES_MAPDL_TAG,
     check_mapdl_installed,
     check_mapdl_status,
     connect_to_mapdl,
@@ -704,6 +705,13 @@ class TestCheckMapdlInstalled:
 class TestRunMapdlCommand:
     """Tests for run_mapdl_command tool."""
 
+    @pytest.fixture(autouse=True, scope="class")
+    def _enable_mapdl_tools(self):
+        """Re-enable tools that ``launcher()`` in test_cli/test_main disables on the global app."""
+        from ansys.mapdl.mcp import app
+
+        app.enable(tags={REQUIRES_MAPDL_TAG})
+
     async def test_run_command_success(self, mock_context):
         """Test running a MAPDL command successfully."""
         command = "/PREP7"
@@ -823,6 +831,93 @@ class TestRunMapdlCommand:
 
         # Verify that com was not called for empty comment
         mock_context.request_context.lifespan_context.mapdl.com.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "output, success, warnings, errors",
+        [
+            ("PREP7 entered", True, [], []),
+            (
+                " *** WARNING ***   CP = 0.1  TIME= 10:00:00\n"
+                " Mesh is coarse.\n Refine it.\n\n done",
+                True,
+                ["Mesh is coarse. Refine it."],
+                [],
+            ),
+            (
+                " *** ERROR ***   CP = 0.1  TIME= 10:00:00\n Element type 9 undefined.",
+                False,
+                [],
+                ["Element type 9 undefined."],
+            ),
+            (
+                " *** WARNING ***   CP = 0.1\r\n Mesh is coarse.\r\n\r\n done\r\n",
+                True,
+                ["Mesh is coarse."],
+                [],
+            ),
+            ("done\n *** ERROR ***   CP = 0.1", False, [], [""]),
+        ],
+    )
+    async def test_reports_warnings_and_errors(self, mock_mapdl, output, success, warnings, errors):
+        """Warnings and errors printed by MAPDL are reported in the structured result."""
+        from fastmcp import Client
+
+        from ansys.mapdl.mcp import app
+
+        mock_mapdl.run.return_value = output
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("run_mapdl_command", {"cmd": "/PREP7"})
+            finally:
+                app.context.mapdl = None
+
+        assert result.structured_content == {
+            "success": success,
+            "warnings": warnings,
+            "errors": errors,
+            "output": output,
+        }
+        assert output in result.content[0].text
+
+    @pytest.mark.parametrize(
+        "message, warnings, errors",
+        [
+            ("ET is not a recognized command", [], ["ET is not a recognized command"]),
+            (
+                # Real PyMAPDL MapdlInvalidRoutineError text from MAPDL v261.
+                " *** WARNING ***                         CP =       0.000   TIME= 00:00:00\n"
+                " SOLVE is not a recognized PREP7 command, abbreviation, or macro.  This \n"
+                " command will be ignored.\n",
+                [
+                    "SOLVE is not a recognized PREP7 command, abbreviation, or macro.  This "
+                    "command will be ignored."
+                ],
+                [],
+            ),
+        ],
+    )
+    async def test_raised_error_returns_failure(self, mock_mapdl, message, warnings, errors):
+        """An exception raised by MAPDL is success false, with its blocks parsed."""
+        from fastmcp import Client
+
+        from ansys.mapdl.mcp import app
+
+        mock_mapdl.run.side_effect = RuntimeError(message)
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("run_mapdl_command", {"cmd": "SOLVE"})
+            finally:
+                app.context.mapdl = None
+
+        assert result.structured_content == {
+            "success": False,
+            "warnings": warnings,
+            "errors": errors,
+            "output": "",
+        }
+        assert message in result.content[0].text
 
 
 @pytest.mark.unit

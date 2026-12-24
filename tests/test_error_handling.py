@@ -35,10 +35,10 @@ class TestErrorHandling:
             "MAPDL command failed"
         )
 
-        with pytest.raises(RuntimeError) as exc_info:
-            await run_mapdl_command(mock_context, "INVALID_COMMAND")
+        result = await run_mapdl_command(mock_context, "INVALID_COMMAND")
 
-        assert "MAPDL command failed" in str(exc_info.value)
+        assert result.structured_content["success"] is False
+        assert "MAPDL command failed" in result.content[0].text
 
     def test_none_mapdl_instance(self, mock_context_no_mapdl):
         """Test handling when MAPDL instance is None."""
@@ -65,10 +65,10 @@ class TestErrorHandling:
             "MAPDL command timed out"
         )
 
-        with pytest.raises(TimeoutError) as exc_info:
-            await run_mapdl_command(mock_context, "/SOLVE")
+        result = await run_mapdl_command(mock_context, "/SOLVE")
 
-        assert "timed out" in str(exc_info.value)
+        assert result.structured_content["success"] is False
+        assert "timed out" in result.content[0].text
 
     async def test_empty_command_string(self, mock_context):
         """Test handling of empty command string."""
