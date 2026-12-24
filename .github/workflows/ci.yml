@@ -212,6 +212,25 @@ jobs:
           dependencies: 'zip libgl1 libglx-mesa0 xvfb'
           sphinxopts: '-W --keep-going'
 
+  docker-build:
+    name: "Build Docker image"
+    runs-on: ubuntu-latest
+    needs: [code-style]
+    permissions:
+      contents: read # Needed to checkout the code
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Build only: pushing from CI broke releases (see #70).
+      - name: "Build image and check it runs as non-root"
+        run: |
+          docker build -f docker/Dockerfile -t pymapdl-mcp:ci .
+          test "$(docker run --rm --entrypoint id pymapdl-mcp:ci -u)" != "0"
+          docker run --rm --entrypoint ansys-mapdl-mcp pymapdl-mcp:ci --help
+
   package:
     name: "Package library"
     needs: [smoke-tests, integration-local, integration-remote]

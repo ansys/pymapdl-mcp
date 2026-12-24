@@ -1,0 +1,13 @@
+.git
+.github
+.devcontainer
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.coverage
+coverage.xml
+dist
+doc
+tests
+docker/.env
