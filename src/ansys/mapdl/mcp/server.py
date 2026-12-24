@@ -29,6 +29,7 @@ from ansys.common.mcp import (
 )
 from ansys.common.mcp.context import PyAnsysBaseAppContext
 from ansys.common.mcp.helpers import PersistentPythonSession, logger
+from fastmcp_tasks import TasksExtension
 
 from ansys.mapdl.mcp._command_logging import _attach_main_log, _LogRef, _retire_native_log
 
@@ -105,6 +106,7 @@ class PyMAPDLMCP(PyAnsysBaseMCP):
 
     def __init__(self, name: str = "PyMAPDL MCP Server", *args, **kwargs):
         super().__init__(name=name, *args, **kwargs)
+        self.add_extension(TasksExtension())
         if not self._need_python:
             self.disable_python()
 
