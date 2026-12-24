@@ -21,10 +21,12 @@ import json
 import os
 from unittest.mock import MagicMock, Mock, patch
 
+from fastmcp import Client
 from fastmcp.tools.base import ToolResult
 from mcp.types import ImageContent, TextContent
 import pytest
 
+from ansys.mapdl.mcp import app
 from ansys.mapdl.mcp.tools import (
     check_mapdl_installed,
     check_mapdl_status,
@@ -237,30 +239,40 @@ class TestCheckMapdlStatus:
         assert "sections" in data
         assert "parts" in data
 
-    def test_check_status_returns_image_when_screenshot_succeeds(self, mock_context, tmp_path):
-        """Test that check_mapdl_status returns an ImageContent alongside JSON."""
-        fake_image_data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    async def test_check_status_default_sends_no_graphics(self, mock_mapdl):
+        """By default the status check returns JSON only and never touches graphics."""
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("check_mapdl_status", {})
+            finally:
+                app.context.mapdl = None
+
+        assert [c.type for c in result.content] == ["text"]
+        assert "connection" in json.loads(result.content[0].text)
+        mock_mapdl.input_strings.assert_not_called()
+        mock_mapdl.screenshot.assert_not_called()
+
+    async def test_check_status_image_restores_graphics_state(self, mock_mapdl, tmp_path):
+        """With include_image, graphics settings are saved before the plot and restored after."""
         screenshot_path = tmp_path / "status.png"
-        screenshot_path.write_bytes(fake_image_data)
+        screenshot_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 100)
+        mock_mapdl.screenshot.return_value = str(screenshot_path)
+        mock_mapdl.input_strings = MagicMock(return_value="")
 
-        mapdl = mock_context.request_context.lifespan_context.mapdl
-        mapdl.screenshot.return_value = str(screenshot_path)
-        mapdl.input_strings = MagicMock(return_value="")
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("check_mapdl_status", {"include_image": True})
+            finally:
+                app.context.mapdl = None
 
-        result = check_mapdl_status(mock_context)
-
-        assert isinstance(result, ToolResult)
-        assert len(result.content) == 2
-        assert isinstance(result.content[0], TextContent)
-        assert isinstance(result.content[1], ImageContent)
-        # JSON is still in content[0]
-        data = json.loads(result.content[0].text)
-        assert "connection" in data
-        # Image is base64-encoded PNG
-        assert result.content[1].mimeType == "image/png"
-        # Verify the window was restored after capture
-        restore_call = mapdl.input_strings.call_args_list[-1][0][0]
-        assert "/WINDOW,1,FULL" in restore_call
+        assert [c.type for c in result.content] == ["text", "image"]
+        assert result.content[1].mime_type == "image/png"
+        sent = [c.args[0] for c in mock_mapdl.input_strings.call_args_list]
+        assert sent[0].startswith("/GSAVE,")
+        assert "/VIEW,4,1,1,1" in sent[0]
+        assert "/GRESUME," in sent[-1]
 
     def test_check_status_returns_only_json_when_screenshot_fails(self, mock_context):
         """Test that check_mapdl_status returns only JSON when screenshot fails."""
@@ -269,7 +281,7 @@ class TestCheckMapdlStatus:
         mapdl.screenshot.side_effect = RuntimeError("no display")
         mapdl.input_strings = MagicMock(return_value="")
 
-        result = check_mapdl_status(mock_context)
+        result = check_mapdl_status(mock_context, include_image=True)
 
         assert isinstance(result, ToolResult)
         # Only JSON content — no image
