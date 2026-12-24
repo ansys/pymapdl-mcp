@@ -824,6 +824,69 @@ class TestRunMapdlCommand:
         # Verify that com was not called for empty comment
         mock_context.request_context.lifespan_context.mapdl.com.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "output, success, warnings, errors",
+        [
+            ("PREP7 entered", True, [], []),
+            (
+                " *** WARNING ***   CP = 0.1  TIME= 10:00:00\n"
+                " Mesh is coarse.\n Refine it.\n\n done",
+                True,
+                ["Mesh is coarse. Refine it."],
+                [],
+            ),
+            (
+                " *** ERROR ***   CP = 0.1  TIME= 10:00:00\n Element type 9 undefined.",
+                False,
+                [],
+                ["Element type 9 undefined."],
+            ),
+        ],
+    )
+    async def test_reports_warnings_and_errors(self, mock_mapdl, output, success, warnings, errors):
+        """Warnings and errors printed by MAPDL are reported in the structured result."""
+        from fastmcp import Client
+
+        from ansys.mapdl.mcp import app
+
+        mock_mapdl.run.return_value = output
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("run_mapdl_command", {"cmd": "/PREP7"})
+            finally:
+                app.context.mapdl = None
+
+        assert result.structured_content == {
+            "success": success,
+            "warnings": warnings,
+            "errors": errors,
+            "output": output,
+        }
+        assert output in result.content[0].text
+
+    async def test_raised_error_returns_failure(self, mock_mapdl):
+        """An exception raised by MAPDL becomes success false with the message."""
+        from fastmcp import Client
+
+        from ansys.mapdl.mcp import app
+
+        mock_mapdl.run.side_effect = RuntimeError("ET is not a recognized command")
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool("run_mapdl_command", {"cmd": "ET,1,999"})
+            finally:
+                app.context.mapdl = None
+
+        assert result.structured_content == {
+            "success": False,
+            "warnings": [],
+            "errors": ["ET is not a recognized command"],
+            "output": "",
+        }
+        assert "ET is not a recognized command" in result.content[0].text
+
 
 @pytest.mark.unit
 class TestRunMultipleCommands:
