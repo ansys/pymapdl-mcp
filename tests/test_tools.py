@@ -19,12 +19,14 @@
 import base64
 import json
 import os
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, patch
 
+from fastmcp import Client
 from fastmcp.tools.base import ToolResult
 from mcp.types import ImageContent, TextContent
 import pytest
 
+from ansys.mapdl.mcp import app
 from ansys.mapdl.mcp.tools import (
     check_mapdl_installed,
     check_mapdl_status,
@@ -1202,16 +1204,36 @@ ansys     True          running         50053  12346  ansys242 -grpc -port 50053
             # Verify appropriate message is returned
             assert result.content[0].text == mock_output
 
-    def test_list_instances_calls_with_long_flag(self, mock_context_no_mapdl):
-        """Test that list_mapdl_instances calls list_instances with long=True."""
-        mock_list_instances = Mock(return_value="Sample output")
+    async def test_list_instances_hides_command_line(self):
+        """The listing shows pid, port and directory but never the command line."""
+        import psutil
 
-        with patch("ansys.mapdl.mcp.helpers.list_instances", mock_list_instances):
-            result = list_mapdl_instances(mock_context_no_mapdl)
+        proc = MagicMock()
+        proc.name.return_value = "ansys242"
+        proc.status.return_value = psutil.STATUS_RUNNING
+        proc.cmdline.return_value = [
+            "/secret/v242/ansys242",
+            "-grpc",
+            "-port",
+            "50052",
+            "-lic",
+            "someserver",
+        ]
+        proc.children.return_value = [object(), object()]
+        proc.pid = 12345
+        proc.cwd.return_value = "/tmp/ansys_workdir"
 
-            # Verify list_instances was called with long=True
-            mock_list_instances.assert_called_once_with(long=True, instances=True)
-            assert result.content[0].text == "Sample output"
+        with patch("psutil.process_iter", return_value=[proc]):
+            async with Client(app) as client:
+                result = await client.call_tool("list_mapdl_instances", {})
+
+        text = result.content[0].text
+        assert "50052" in text
+        assert "12345" in text
+        assert "/tmp/ansys_workdir" in text
+        assert "someserver" not in text
+        assert "-lic" not in text
+        assert "secret" not in text
 
     def test_list_instances_multiple_instances(self, mock_context_no_mapdl):
         """Test list_mapdl_instances with multiple running instances."""
@@ -1236,7 +1258,7 @@ ansys     True          running         50054  12347  ansys242 -grpc -port 50054
             result = list_mapdl_instances(mock_context_no_mapdl)
 
             # Verify the helper function was called with correct parameters
-            mock_list.assert_called_once_with(long=True, instances=True)
+            mock_list.assert_called_once_with(instances=True, location=True)
 
             # Verify the result is correctly propagated
             assert result.content[0].text == mock_output

@@ -799,8 +799,7 @@ def list_mapdl_instances(ctx: Context) -> ToolResult:
 
     from ansys.mapdl.mcp.helpers import list_instances
 
-    # Use PyMAPDL CLI's list_instances function with long=True for detailed output
-    local_table = list_instances(long=True, instances=True)
+    local_table = list_instances(instances=True, location=True)
 
     # Also include any remotely connected instance from the current session context
     if ctx.request_context is None:
