@@ -36,8 +36,9 @@ import asyncio
 import base64
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
+import shlex
 import subprocess  # nosec B404
 import tempfile
 from types import SimpleNamespace
@@ -130,12 +131,42 @@ class _TaskContext:
         return getattr(self._ctx, name)
 
 
+def _workspace_root(ctx: Context) -> str | None:
+    """Return the ``--workspace-root`` folder, or ``None`` when it is not set."""
+    app_context = _app_context(ctx)
+    return app_context.workspace_root if app_context is not None else None
+
+
 def _outside_workspace(ctx: Context, path: str) -> str | None:
     """Return an error if ``--workspace-root`` is set and ``path`` resolves outside it."""
-    app_context = _app_context(ctx)
-    root = app_context.workspace_root if app_context is not None else None
+    root = _workspace_root(ctx)
     if root and not Path(path).resolve().is_relative_to(Path(root).resolve()):
         return f"Path '{path}' is outside the workspace root '{root}'. Nothing was done."
+    return None
+
+
+def _file_name_leaves_mapdl_dir(ctx: Context, file_name: str) -> str | None:
+    """Return an error if ``--workspace-root`` is set and ``file_name`` is absolute or has ``..``.
+
+    PyMAPDL downloads absolute names as given and does not contain relative ones.
+    """
+    # PureWindowsPath splits on / and \ and flags rooted, drive-letter and UNC names on any OS.
+    path = PureWindowsPath(file_name)
+    if _workspace_root(ctx) and (path.anchor or ".." in path.parts):
+        return (
+            f"'{file_name}' must be a name in the MAPDL working directory, without an absolute "
+            "path or '..'. Nothing was downloaded."
+        )
+    return None
+
+
+def _forbidden_switch(ctx: Context, switches: str) -> str | None:
+    """Return an error if ``--workspace-root`` is set and a switch changes the exec or folder."""
+    if _workspace_root(ctx):
+        # Split like PyMAPDL does before it builds the MAPDL command line.
+        for token in shlex.split(switches):
+            if token.lower().split("=")[0] in ("-custom", "-dir"):
+                return f"The MAPDL switch '{token}' is not allowed with --workspace-root."
     return None
 
 
@@ -614,7 +645,8 @@ async def launch_mapdl_session(
     port : int, optional
         The gRPC port for MAPDL to listen on. If None, a default port will be used.
     run_location : str, optional
-        The directory where MAPDL will run and store files. If None, a temporary
+        The directory where MAPDL will run and store files. If None, the
+        ``--workspace-root`` folder is used when set, otherwise a temporary
         directory will be created.
     nproc : int | None, optional
         Number of processors to use. Default is None. MAPDL will decide based on
@@ -659,12 +691,16 @@ async def launch_mapdl_session(
                 return _text_result(error)
             kwargs["exec_file"] = exec_file
 
+        # Otherwise PyMAPDL would run in a new temporary folder outside the root.
+        run_location = run_location or _workspace_root(ctx)
         if run_location is not None:
             if error := _outside_workspace(ctx, run_location):
                 return _text_result(error)
             kwargs["run_location"] = run_location
 
         if additional_switches:
+            if error := _forbidden_switch(ctx, additional_switches):
+                return _text_result(error)
             kwargs["additional_switches"] = additional_switches
 
         from ansys.mapdl import core as pymapdl  # pyright: ignore[reportMissingTypeStubs]
@@ -1276,6 +1312,8 @@ async def download_file(ctx: Context, file_name: str, target_dir: str | None = N
     """
     # The default target is the current directory, so it is checked too.
     if error := _outside_workspace(ctx, target_dir or "."):
+        return _text_result(error)
+    if error := _file_name_leaves_mapdl_dir(ctx, file_name):
         return _text_result(error)
 
     # Check target_dir exists

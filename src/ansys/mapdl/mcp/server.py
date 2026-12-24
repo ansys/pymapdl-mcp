@@ -327,9 +327,13 @@ def launcher(argv: list[str] | None = None) -> None:
     if args.workspace_root:
         logger.warning(
             f"--workspace-root {args.workspace_root} only limits upload_file, download_file and "
-            "launch_mapdl_session. It is not a sandbox while Python execution or the MAPDL /SYS "
-            "command is allowed."
+            "launch_mapdl_session. It is not a sandbox: Python execution and the MAPDL /SYS "
+            "command can reach anything, and while MAPDL commands can be run (run_mapdl_command, "
+            "resume_model, ...), APDL file commands such as /OUTPUT, *CFOPEN, /COPY, CDWRITE and "
+            "RESUME accept absolute paths outside the folder."
         )
+    elif args.allowed_exec:
+        logger.warning("--allowed-exec is ignored without --workspace-root.")
 
     # Run server using selected transport
     import asyncio

@@ -184,18 +184,27 @@ When ``--workspace-root`` is set:
 
 - ``upload_file`` only reads files inside the folder.
 - ``download_file`` only writes inside the folder. With no ``target_dir``, the server's
-  current directory must be inside it.
-- ``launch_mapdl_session`` only accepts a ``run_location`` inside the folder.
+  current directory must be inside it. ``file_name`` must be a name in the MAPDL working
+  directory: absolute paths and ``..`` are rejected.
+- ``launch_mapdl_session`` only accepts a ``run_location`` inside the folder. With no
+  ``run_location``, MAPDL runs in the folder itself instead of a new temporary folder.
 - ``launch_mapdl_session`` only accepts an ``exec_file`` that is a detected Ansys install or
   listed with ``--allowed-exec``. Repeat ``--allowed-exec`` for each extra executable.
+  Without ``--workspace-root``, ``--allowed-exec`` is ignored and the server logs a warning.
+- ``launch_mapdl_session`` rejects the ``-custom`` and ``-dir`` switches in
+  ``additional_switches``. Other switches are not checked.
 
 Paths are resolved, following symbolic links and ``..``, before the check. Rejected calls
-return an error and do nothing. Without ``--workspace-root``, nothing changes.
+return an error and do nothing. Without ``--workspace-root``, nothing changes. A symbolic
+link swapped between the check and the file access is not detected.
 
 .. warning::
    ``--workspace-root`` is not a sandbox. It only limits the tools listed above. While
    Python execution is enabled or the MAPDL ``/SYS`` command is allowed, the client can still
-   read, write, and run anything the server user can. ``additional_switches`` is not checked.
+   read, write, and run anything the server user can. While MAPDL commands can be run
+   (``run_mapdl_command``, ``resume_model``, and others), APDL file commands such as
+   ``/OUTPUT``, ``*CFOPEN``, ``/COPY``, ``CDWRITE``, and ``RESUME`` accept absolute paths
+   outside the folder.
 
 Capturing plots
 ~~~~~~~~~~~~~~~

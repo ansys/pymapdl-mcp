@@ -134,6 +134,53 @@ class TestWorkspaceRoot:
                     assert "Successfully launched" in result.content[0].text
                     assert launch.call_args.kwargs["exec_file"] == str(exec_file)
 
+    async def test_download_file_name_cannot_leave_mapdl_dir(self, mock_mapdl, workspace):
+        root, outside = workspace
+        server = _server(mock_mapdl, str(root))
+        async with Client(server) as client:
+            server.context.mapdl = mock_mapdl
+            for file_name in (
+                str(outside / "secret*"),
+                "C:/outside/secret*",
+                "\\\\server\\share\\secret.db",
+                "/etc/passwd",
+                "../outside/secret*",
+                "sub\\..\\..\\secret.db",
+            ):
+                result = await client.call_tool(
+                    "download_file", {"file_name": file_name, "target_dir": str(root)}
+                )
+                assert "must be a name in the MAPDL working directory" in result.content[0].text
+
+        mock_mapdl.download.assert_not_called()
+        assert sorted(p.name for p in root.iterdir()) == ["model.db"]
+
+    async def test_run_location_defaults_to_root(self, mock_mapdl, workspace):
+        root, _ = workspace
+        server = _server(mock_mapdl, str(root))
+        async with Client(server) as client:
+            with patch("ansys.mapdl.core.launch_mapdl", return_value=mock_mapdl) as launch:
+                result = await client.call_tool("launch_mapdl_session", {})
+        assert "Successfully launched" in result.content[0].text
+        assert launch.call_args.kwargs["run_location"] == str(root)
+
+    async def test_switches_changing_exec_or_dir_are_rejected(self, mock_mapdl, workspace):
+        root, _ = workspace
+        server = _server(mock_mapdl, str(root))
+        async with Client(server) as client:
+            with patch("ansys.mapdl.core.launch_mapdl", return_value=mock_mapdl) as launch:
+                for switches in ("-custom /tmp/x", "-smp -DIR /tmp", "-Custom=/tmp/x", "-dir=/tmp"):
+                    result = await client.call_tool(
+                        "launch_mapdl_session", {"additional_switches": switches}
+                    )
+                    assert "not allowed with --workspace-root" in result.content[0].text
+                launch.assert_not_called()
+                result = await client.call_tool(
+                    "launch_mapdl_session", {"additional_switches": "-smp -directory_x"}
+                )
+        assert "Successfully launched" in result.content[0].text
+        assert launch.call_args.kwargs["additional_switches"] == "-smp -directory_x"
+
     async def test_unset_root_changes_nothing(self, mock_mapdl, workspace):
         _, outside = workspace
         server = _server(mock_mapdl)
@@ -175,3 +222,18 @@ def test_cli_options_reach_config_and_warn(monkeypatch, tmp_path):
     assert app._cli_config["allowed_exec"] == ["/a/ansys", "/b/ansys"]
     warnings = " ".join(str(call.args[0]) for call in logger.warning.call_args_list)
     assert "not a sandbox" in warnings
+    assert "/OUTPUT" in warnings
+
+
+@pytest.mark.unit
+def test_allowed_exec_without_root_warns(monkeypatch):
+    monkeypatch.setattr(app, "_cli_config", getattr(app, "_cli_config", None), raising=False)
+    with (
+        patch.object(asyncio, "run", side_effect=lambda coroutine: coroutine.close()),
+        patch.object(app, "disable"),
+        patch("ansys.mapdl.mcp.server.logger") as logger,
+    ):
+        launcher(["--allowed-exec", "/a/ansys"])
+
+    warnings = " ".join(str(call.args[0]) for call in logger.warning.call_args_list)
+    assert "--allowed-exec is ignored without --workspace-root" in warnings
