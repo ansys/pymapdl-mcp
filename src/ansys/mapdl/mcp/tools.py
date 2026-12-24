@@ -484,7 +484,8 @@ async def run_multiple_mapdl_commands(
     Returns
     -------
     ToolResult
-        Execution result with summary of commands executed.
+        One text block with the commands run and the full MAPDL output, plus
+        structured content with ``success`` and ``commands_executed`` (no output).
     """
     mapdl, error = _get_mapdl(ctx)
     if error:
@@ -524,15 +525,12 @@ async def run_multiple_mapdl_commands(
             if result:
                 success_msg += f"\n\nOutput:\n{result}"
 
+            # The output lives only in the text block so it goes on the wire once.
             return ToolResult(
-                [
-                    TextContent(type="text", text="True"),
-                    TextContent(type="text", text=success_msg),
-                ],
+                [TextContent(type="text", text=success_msg)],
                 structured_content={
                     "success": True,
                     "commands_executed": valid_commands,
-                    "output": result or "",
                 },
             )
 

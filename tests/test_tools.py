@@ -21,11 +21,14 @@ import json
 import os
 from unittest.mock import MagicMock, Mock, patch
 
+from fastmcp import Client
 from fastmcp.tools.base import ToolResult
 from mcp.types import ImageContent, TextContent
 import pytest
 
+from ansys.mapdl.mcp import app
 from ansys.mapdl.mcp.tools import (
+    REQUIRES_MAPDL_TAG,
     check_mapdl_installed,
     check_mapdl_status,
     connect_to_mapdl,
@@ -829,6 +832,33 @@ class TestRunMapdlCommand:
 class TestRunMultipleCommands:
     """Tests for run_multiple_mapdl_commands tool."""
 
+    @pytest.fixture(autouse=True)
+    def _enable_mapdl_tools(self):
+        # launcher() in test_cli/test_main disables these tools on the global app.
+        app.enable(tags={REQUIRES_MAPDL_TAG})
+
+    async def test_output_sent_once(self, mock_mapdl):
+        """The MAPDL output appears once on the wire, in the text block only."""
+        commands = ["/PREP7", "ET,1,SOLID185"]
+        mock_mapdl._exited = False
+        mock_mapdl._exiting = False
+        mock_mapdl.input_strings.return_value = "UNIQUE_MAPDL_OUTPUT"
+
+        async with Client(app) as client:
+            app.context.mapdl = mock_mapdl
+            try:
+                result = await client.call_tool_mcp(
+                    "run_multiple_mapdl_commands", {"commands": commands}
+                )
+            finally:
+                app.context.mapdl = None
+
+        assert result.model_dump_json().count("UNIQUE_MAPDL_OUTPUT") == 1
+        assert [c.type for c in result.content] == ["text"]
+        assert "UNIQUE_MAPDL_OUTPUT" in result.content[0].text
+        assert "ET,1,SOLID185" in result.content[0].text
+        assert result.structured_content == {"success": True, "commands_executed": commands}
+
     async def test_run_multiple_mapdl_commands_success(self, mock_context):
         """Test running multiple MAPDL commands successfully."""
         commands = ["/PREP7", "ET,1,SOLID185", "MP,EX,1,200E9"]
@@ -839,10 +869,8 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 3 MAPDL commands" in result.content[1].text
-        assert "/PREP7" in result.content[1].text
-        assert "ET,1,SOLID185" in result.content[1].text
-        assert "MP,EX,1,200E9" in result.content[1].text
+        assert result.structured_content == {"success": True, "commands_executed": commands}
+        assert "Commands executed" in result.content[0].text
 
         # Verify that MAPDL's input_strings method was called
         mock_context.request_context.lifespan_context.mapdl.input_strings.assert_called_once_with(
@@ -857,9 +885,8 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
-        assert "Output:" in result.content[1].text
-        assert output in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
+        assert output in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_empty_list(self, mock_context):
         """Test running multiple commands with an empty list."""
@@ -881,10 +908,11 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         # Should only execute non-empty commands
-        assert "Successfully executed 3 MAPDL commands" in result.content[1].text
-        assert "/PREP7" in result.content[1].text
-        assert "ET,1,SOLID185" in result.content[1].text
-        assert "MP,EX,1,200E9" in result.content[1].text
+        assert result.structured_content["commands_executed"] == [
+            "/PREP7",
+            "ET,1,SOLID185",
+            "MP,EX,1,200E9",
+        ]
 
         # Verify input_strings was called with filtered commands
         call_args = mock_context.request_context.lifespan_context.mapdl.input_strings.call_args[0][
@@ -919,8 +947,7 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 1 MAPDL commands" in result.content[1].text
-        assert "/PREP7" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
     async def test_run_multiple_mapdl_commands_with_whitespace(self, mock_context):
         """Test running commands with leading/trailing whitespace."""
@@ -929,7 +956,7 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 3 MAPDL commands" in result.content[1].text
+        assert len(result.structured_content["commands_executed"]) == 3
 
         # Verify whitespace was stripped
         call_args = mock_context.request_context.lifespan_context.mapdl.input_strings.call_args[0][
@@ -963,7 +990,7 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 100 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
         # Verify input_strings was called with all commands
         call_args = mock_context.request_context.lifespan_context.mapdl.input_strings.call_args[0][
             0
@@ -982,8 +1009,7 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 4 MAPDL commands" in result.content[1].text
-        assert all(cmd in result.content[1].text for cmd in commands)
+        assert result.structured_content["commands_executed"] == commands
 
     async def test_run_multiple_mapdl_commands_special_characters(self, mock_context):
         """Test running commands with special characters."""
@@ -997,8 +1023,7 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 4 MAPDL commands" in result.content[1].text
-        assert all(cmd in result.content[1].text for cmd in commands)
+        assert result.structured_content["commands_executed"] == commands
 
     async def test_run_multiple_mapdl_commands_sequential_execution(self, mock_context):
         """Test that commands are executed in the correct sequence."""
@@ -1020,9 +1045,8 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
-        # Should not have "Output:" section when result is empty
-        assert result.content[1].text.count("Output:") == 0
+        assert result.structured_content["commands_executed"] == commands
+        assert "Output:" not in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_none_output(self, mock_context):
         """Test running commands that return None."""
@@ -1031,9 +1055,8 @@ class TestRunMultipleCommands:
 
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
-        # Should not have "Output:" section when result is None
-        assert "Output:" not in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
+        assert "Output:" not in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_stderr_logging(self, mock_context):
         """Test that run_multiple_mapdl_commands logs messages."""
@@ -1043,7 +1066,7 @@ class TestRunMultipleCommands:
         output = await run_multiple_mapdl_commands(mock_context, commands)
 
         # Verify logging messages
-        assert "Successfully executed 2 MAPDL commands" in output.content[1].text
+        assert output.structured_content["commands_executed"] == commands
 
     async def test_run_multiple_mapdl_commands_with_header(self, mock_context):
         """Test running multiple MAPDL commands with header."""
@@ -1054,7 +1077,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands, header=header)
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that header was written as a comment
         mock_context.request_context.lifespan_context.mapdl.com.assert_called_with(
@@ -1070,7 +1093,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands, comment=comment)
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that comment was written
         mock_context.request_context.lifespan_context.mapdl.com.assert_called_with(
@@ -1089,7 +1112,7 @@ class TestRunMultipleCommands:
         )
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that both header and comment were written
         calls = mock_context.request_context.lifespan_context.mapdl.com.call_args_list
@@ -1105,7 +1128,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands, comment=comment)
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that each line of the comment was written
         calls = mock_context.request_context.lifespan_context.mapdl.com.call_args_list
@@ -1121,7 +1144,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands, header="")
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that com was not called for empty header
         mock_context.request_context.lifespan_context.mapdl.com.assert_not_called()
@@ -1134,7 +1157,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands, comment="")
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 2 MAPDL commands" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
         # Verify that com was not called for empty comment
         mock_context.request_context.lifespan_context.mapdl.com.assert_not_called()
