@@ -26,6 +26,7 @@ from mcp.types import ImageContent, TextContent
 import pytest
 
 from ansys.mapdl.mcp.tools import (
+    REQUIRES_MAPDL_TAG,
     check_mapdl_installed,
     check_mapdl_status,
     connect_to_mapdl,
@@ -704,6 +705,13 @@ class TestCheckMapdlInstalled:
 class TestRunMapdlCommand:
     """Tests for run_mapdl_command tool."""
 
+    @pytest.fixture(autouse=True, scope="class")
+    def _enable_mapdl_tools(self):
+        """Re-enable tools that ``launcher()`` in test_cli/test_main disables on the global app."""
+        from ansys.mapdl.mcp import app
+
+        app.enable(tags={REQUIRES_MAPDL_TAG})
+
     async def test_run_command_success(self, mock_context):
         """Test running a MAPDL command successfully."""
         command = "/PREP7"
@@ -841,6 +849,13 @@ class TestRunMapdlCommand:
                 [],
                 ["Element type 9 undefined."],
             ),
+            (
+                " *** WARNING ***   CP = 0.1\r\n Mesh is coarse.\r\n\r\n done\r\n",
+                True,
+                ["Mesh is coarse."],
+                [],
+            ),
+            ("done\n *** ERROR ***   CP = 0.1", False, [], [""]),
         ],
     )
     async def test_reports_warnings_and_errors(self, mock_mapdl, output, success, warnings, errors):
@@ -865,27 +880,44 @@ class TestRunMapdlCommand:
         }
         assert output in result.content[0].text
 
-    async def test_raised_error_returns_failure(self, mock_mapdl):
-        """An exception raised by MAPDL becomes success false with the message."""
+    @pytest.mark.parametrize(
+        "message, warnings, errors",
+        [
+            ("ET is not a recognized command", [], ["ET is not a recognized command"]),
+            (
+                # Real PyMAPDL MapdlInvalidRoutineError text from MAPDL v261.
+                " *** WARNING ***                         CP =       0.000   TIME= 00:00:00\n"
+                " SOLVE is not a recognized PREP7 command, abbreviation, or macro.  This \n"
+                " command will be ignored.\n",
+                [
+                    "SOLVE is not a recognized PREP7 command, abbreviation, or macro.  This "
+                    "command will be ignored."
+                ],
+                [],
+            ),
+        ],
+    )
+    async def test_raised_error_returns_failure(self, mock_mapdl, message, warnings, errors):
+        """An exception raised by MAPDL is success false, with its blocks parsed."""
         from fastmcp import Client
 
         from ansys.mapdl.mcp import app
 
-        mock_mapdl.run.side_effect = RuntimeError("ET is not a recognized command")
+        mock_mapdl.run.side_effect = RuntimeError(message)
         async with Client(app) as client:
             app.context.mapdl = mock_mapdl
             try:
-                result = await client.call_tool("run_mapdl_command", {"cmd": "ET,1,999"})
+                result = await client.call_tool("run_mapdl_command", {"cmd": "SOLVE"})
             finally:
                 app.context.mapdl = None
 
         assert result.structured_content == {
             "success": False,
-            "warnings": [],
-            "errors": ["ET is not a recognized command"],
+            "warnings": warnings,
+            "errors": errors,
             "output": "",
         }
-        assert "ET is not a recognized command" in result.content[0].text
+        assert message in result.content[0].text
 
 
 @pytest.mark.unit

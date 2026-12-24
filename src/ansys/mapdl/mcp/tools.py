@@ -423,8 +423,16 @@ def check_mapdl_installed(ctx: Context) -> ToolResult:
 
 # Header line, then the message lines up to a blank line or the next "***" header.
 _MAPDL_MESSAGE_BLOCK = re.compile(
-    r"\*\*\* (WARNING|ERROR) \*\*\*[^\n]*\n(.*?)(?=\n[ \t]*\n|\n[ \t]*\*\*\*|\Z)", re.DOTALL
+    r"\*\*\* (WARNING|ERROR) \*\*\*[^\n]*(?:\n|\Z)(.*?)(?=\n[ \t]*\n|\n[ \t]*\*\*\*|\Z)", re.DOTALL
 )
+
+
+def _parse_mapdl_messages(text: str) -> tuple[list[str], list[str]]:
+    """Return the ``(warnings, errors)`` message blocks found in MAPDL text."""
+    found: dict[str, list[str]] = {"WARNING": [], "ERROR": []}
+    for kind, body in _MAPDL_MESSAGE_BLOCK.findall(text.replace("\r\n", "\n")):
+        found[kind].append(" ".join(line.strip() for line in body.splitlines()).strip())
+    return found["WARNING"], found["ERROR"]
 
 
 @app.tool(tags={REQUIRES_MAPDL_TAG, "command_execution"}, task=True)
@@ -466,20 +474,21 @@ async def run_mapdl_command(
             output = str(mapdl.run(cmd) or "")
         except Exception as e:
             logger.error(f"Error executing MAPDL command: {e}")
+            # PyMAPDL raises for many MAPDL warnings too; sort its blocks like normal output.
+            warnings, errors = _parse_mapdl_messages(str(e))
+            if not warnings and not errors:
+                errors = [str(e)]
             return ToolResult(
                 [TextContent(type="text", text=f"Error executing MAPDL command: {e}")],
                 structured_content={
                     "success": False,
-                    "warnings": [],
-                    "errors": [str(e)],
+                    "warnings": warnings,
+                    "errors": errors,
                     "output": "",
                 },
             )
 
-        found: dict[str, list[str]] = {"WARNING": [], "ERROR": []}
-        for kind, body in _MAPDL_MESSAGE_BLOCK.findall(output):
-            found[kind].append(" ".join(line.strip() for line in body.splitlines()).strip())
-        warnings, errors = found["WARNING"], found["ERROR"]
+        warnings, errors = _parse_mapdl_messages(output)
 
         if errors:
             text = f"MAPDL command reported {len(errors)} error(s): {output}"
