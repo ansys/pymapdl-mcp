@@ -17,7 +17,7 @@
 """Lifespan and CLI entry for the MCP server with startup options."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import sys
 from typing import Any, Optional, cast
 
@@ -53,6 +53,10 @@ class PyMAPDLAppContext(PyAnsysBaseAppContext):
         List of allowed CORS origins for HTTP transport.
     python_enabled : bool
         Whether Python execution tools are enabled for this application context.
+    workspace_root : Optional[str]
+        When set, file transfer paths and the launch run location must be inside it.
+    allowed_exec : list[str]
+        MAPDL executables allowed besides detected installs when ``workspace_root`` is set.
     """
 
     mapdl: Any | None = None  # Using Any to avoid type issues with MAPDL variants
@@ -64,6 +68,8 @@ class PyMAPDLAppContext(PyAnsysBaseAppContext):
     http_port: int = 8080
     cors_origins: list[str] | None = None
     python_enabled: bool = True
+    workspace_root: str | None = None
+    allowed_exec: list[str] = field(default_factory=list)
 
     @property
     def product_instance(self) -> Optional[Any]:
@@ -133,6 +139,8 @@ class PyMAPDLMCP(PyAnsysBaseMCP):
             context.http_host = cli_cfg.get("http_host", context.http_host)
             context.http_port = cli_cfg.get("http_port", context.http_port)
             context.cors_origins = cli_cfg.get("cors_origins", context.cors_origins)
+            context.workspace_root = cli_cfg.get("workspace_root", context.workspace_root)
+            context.allowed_exec = cli_cfg.get("allowed_exec") or context.allowed_exec
 
         self.context = context
         return context
@@ -267,6 +275,21 @@ def launcher(argv: list[str] | None = None) -> None:
         help="To specify whether the MCP server is running on an AALI environment.",
     )
 
+    parser.add_argument(
+        "--workspace-root",
+        dest="workspace_root",
+        default=None,
+        help="Keep upload, download and launch run locations inside this folder. Not a sandbox.",
+    )
+    parser.add_argument(
+        "--allowed-exec",
+        dest="allowed_exec",
+        action="append",
+        default=[],
+        help="MAPDL executable allowed besides detected installs when --workspace-root is set "
+        "(repeatable)",
+    )
+
     args = parser.parse_args(argv)
 
     # Parse CORS origins if provided
@@ -296,8 +319,21 @@ def launcher(argv: list[str] | None = None) -> None:
             "http_port": args.http_port,
             "cors_origins": cors_origins,
             "on_aali": session.on_aali,
+            "workspace_root": args.workspace_root,
+            "allowed_exec": args.allowed_exec,
         },
     )
+
+    if args.workspace_root:
+        logger.warning(
+            f"--workspace-root {args.workspace_root} only limits upload_file, download_file and "
+            "launch_mapdl_session. It is not a sandbox: Python execution and the MAPDL /SYS "
+            "command can reach anything, and while MAPDL commands can be run (run_mapdl_command, "
+            "resume_model, ...), APDL file commands such as /OUTPUT, *CFOPEN, /COPY, CDWRITE and "
+            "RESUME accept absolute paths outside the folder."
+        )
+    elif args.allowed_exec:
+        logger.warning("--allowed-exec is ignored without --workspace-root.")
 
     # Run server using selected transport
     import asyncio
