@@ -34,10 +34,13 @@ The :func:`list_tool_sets` function exposes these tool set definitions as a reso
 
 import asyncio
 import base64
+import functools
+import inspect
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess  # nosec B404
 import tempfile
 from types import SimpleNamespace
@@ -1465,6 +1468,50 @@ def mapdl_db_path() -> str:
         return str(Path(mapdl.directory) / f"{mapdl.jobname}.db")
     except Exception as e:
         return f"Could not retrieve DB path: {e}"
+
+
+####################################################################################################
+# APDL command help
+
+
+@functools.cache
+def _apdl_command_methods() -> dict[str, str]:
+    """Map each APDL command name (``/PREP7``, ``*GET``, ``K``) to its ``Mapdl`` method name."""
+    from ansys.mapdl.core.mapdl import MapdlBase
+
+    index: dict[str, str] = {}
+    for name in dir(MapdlBase):
+        doc = getattr(getattr(MapdlBase, name, None), "__doc__", None) or ""
+        match = re.search(r"Mechanical APDL Command: `\\?([^\s<`]+)", doc)
+        if match and not name.startswith("_"):
+            index.setdefault(match.group(1).upper(), name)
+    return index
+
+
+# security=None: path screening would reject "/PREP7" as an absolute path; the value is only a key.
+@app.resource("help://commands/{command}", security=None)
+def get_command_help(command: str) -> str:
+    """Return the PyMAPDL documentation of an APDL command.
+
+    Works without a running MAPDL instance. URL-encode ``/`` and ``*`` in the
+    command name, for example ``help://commands/%2FPREP7`` or ``help://commands/%2AGET``.
+
+    Parameters
+    ----------
+    command : str
+        APDL command name, such as ``/PREP7``, ``K`` or ``*GET`` (case-insensitive).
+
+    Returns
+    -------
+    str
+        Docstring of the matching PyMAPDL method, or a message if the command is unknown.
+    """
+    from ansys.mapdl.core.mapdl import MapdlBase
+
+    method = _apdl_command_methods().get(command.strip().upper())
+    if method is None:
+        return f"Unknown APDL command: {command!r}."
+    return f"PyMAPDL method: mapdl.{method}\n\n{inspect.getdoc(getattr(MapdlBase, method))}"
 
 
 ####################################################################################################

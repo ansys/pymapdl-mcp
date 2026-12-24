@@ -261,6 +261,15 @@ them with other tools or applications:
    * - ``files://mapdl/db_path``
      - Expected path to ``<jobname>.db``
 
+**Command help resource**
+
+The ``help://commands/{command}`` resource template returns the PyMAPDL documentation of an
+APDL command, such as ``help://commands/K``. It works without a running MAPDL instance.
+URL-encode ``/`` and ``*`` in the command name: ``help://commands/%2FPREP7`` or
+``help://commands/%2AGET``.
+
+
+
 
 Workflow examples
 -----------------
