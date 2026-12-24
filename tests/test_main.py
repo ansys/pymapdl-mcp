@@ -107,6 +107,57 @@ def test_main_with_cors_origins():
             ]
 
 
+def _preflight_allow_origin(cors_args: list[str], origin: str) -> str | None:
+    """Launch with ``cors_args`` and send a CORS preflight to the resulting HTTP app."""
+    import asyncio
+
+    from starlette.testclient import TestClient
+
+    from ansys.mapdl.mcp.server import app, launcher
+
+    with patch.object(asyncio, "run"):
+        with patch.object(app, "run_http_async", new_callable=AsyncMock) as run_http:
+            launcher(["--transport", "http", *cors_args])
+    kwargs = run_http.call_args.kwargs
+
+    # Build the app the way run_http_async does for the default 127.0.0.1 host.
+    http_app = app.http_app(
+        middleware=kwargs.get("middleware"),
+        host_origin_protection="auto",
+        allowed_hosts=["testserver"],
+        allowed_origins=kwargs.get("allowed_origins"),
+    )
+    response = TestClient(http_app).options(
+        "/mcp",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,mcp-session-id",
+        },
+    )
+    return response.headers.get("access-control-allow-origin")
+
+
+@pytest.mark.unit
+def test_cors_origins_allowed_origin_gets_header():
+    """A preflight from an allowed origin gets Access-Control-Allow-Origin."""
+    args = ["--cors-origins", "http://localhost:3000,https://example.com"]
+    assert _preflight_allow_origin(args, "https://example.com") == "https://example.com"
+    assert _preflight_allow_origin(args, "https://evil.com") is None
+
+
+@pytest.mark.unit
+def test_cors_origins_wildcard():
+    """``--cors-origins "*"`` allows any origin."""
+    assert _preflight_allow_origin(["--cors-origins", "*"], "https://any.com") == "*"
+
+
+@pytest.mark.unit
+def test_no_cors_origins_no_header():
+    """Without --cors-origins, no CORS header is sent."""
+    assert _preflight_allow_origin([], "https://example.com") is None
+
+
 @pytest.mark.unit
 def test_mapdl_args_work_with_http():
     """Test that MAPDL connection arguments work with HTTP transport."""
