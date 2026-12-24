@@ -207,6 +207,7 @@ def _four_view_commands(plot_command: str | list[str] = "EPLOT") -> str:
 _RESTORE_SINGLE_WINDOW = (
     "/WINDOW,1,FULL\n/WINDOW,2,OFF\n/WINDOW,3,OFF\n/WINDOW,4,OFF\n/TRIAD,ORIG\n"
 )
+_STATUS_GSAVE = "mcp_status,gsav"
 
 
 def _capture_screenshot(
@@ -297,17 +298,23 @@ async def _refresh_mapdl_tool_visibility(ctx: Context) -> None:
 
 # Access type-safe lifespan context in tools
 @app.tool(tags={REQUIRES_MAPDL_TAG, "session_management"})
-def check_mapdl_status(ctx: Context) -> ToolResult:
+def check_mapdl_status(ctx: Context, include_image: bool = False) -> ToolResult:
     """Check the status of MAPDL initialization.
 
     This tool extracts comprehensive information from PyMAPDL's API and returns it
     as a structured JSON object. It also checks whether the MAPDL instance has
-    exited or is exiting.
+    exited or is exiting. By default it sends no graphics commands to MAPDL.
 
     Parameters
     ----------
     ctx : Context
         The MCP context containing server session and application context.
+    include_image : bool, optional
+        If ``True``, also return a four-view ``EPLOT`` image of the current
+        selection. Graphics settings are saved with ``/GSAVE`` before the plot
+        and restored with ``/GRESUME`` afterwards. The restore is partial: some
+        settings (for example ``/GROPT,CGRI`` and ``/EFACET``) are not restored.
+        Default is ``False``.
 
     Returns
     -------
@@ -319,7 +326,8 @@ def check_mapdl_status(ctx: Context) -> ToolResult:
         - post_processing: Post-processing availability and result sets
         - mesh: Mesh statistics (number of nodes and elements)
 
-        Returns an error message if MAPDL is not available or has exited.
+        With ``include_image=True``, an image follows the JSON when MAPDL can
+        produce one. Returns an error message if MAPDL is not available or has exited.
     """
     mapdl, error = _get_mapdl(ctx)
     if error:
@@ -341,13 +349,14 @@ def check_mapdl_status(ctx: Context) -> ToolResult:
 
             info = get_info(mapdl)
             json_content = TextContent(type="text", text=json.dumps(info, indent=2))
+            if not include_image:
+                return ToolResult([json_content])
 
-            # Attempt to attach a four-view screenshot of the current selection
             try:
                 logger.info("Capturing four-view screenshot for status report...")
                 _, image_data, mime_type = _capture_screenshot(
                     mapdl,
-                    pre_commands=_four_view_commands("EPLOT"),
+                    pre_commands=f"/GSAVE,{_STATUS_GSAVE}\n" + _four_view_commands("EPLOT"),
                     prefix="mapdl_status_",
                 )
                 base64_data = base64.b64encode(image_data).decode("utf-8")
@@ -359,9 +368,13 @@ def check_mapdl_status(ctx: Context) -> ToolResult:
                 return ToolResult([json_content])
             finally:
                 try:
-                    mapdl.input_strings(_RESTORE_SINGLE_WINDOW)  # type: ignore[union-attr]
+                    # /GRESUME last so the user's saved settings win over the window reset.
+                    mapdl.input_strings(  # type: ignore[union-attr]
+                        _RESTORE_SINGLE_WINDOW
+                        + f"/GRESUME,{_STATUS_GSAVE}\n/DELETE,{_STATUS_GSAVE}\n"
+                    )
                 except Exception as restore_err:
-                    logger.warning(f"Could not restore single-window layout: {restore_err}")
+                    logger.warning(f"Could not restore graphics settings: {restore_err}")
 
         except Exception as e:
             error_msg = f"Error checking MAPDL status: {str(e)}"

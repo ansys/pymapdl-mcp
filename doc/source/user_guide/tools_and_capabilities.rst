@@ -36,7 +36,7 @@ connected. This keeps the AI assistant's context small when MAPDL is not in use.
    * - Tool
      - Description
    * - ``check_mapdl_status``
-     - Get comprehensive MAPDL status
+     - Get comprehensive MAPDL status (optional four-view image with ``include_image``)
    * - ``run_mapdl_command``
      - Execute a single MAPDL command
    * - ``run_multiple_mapdl_commands``
