@@ -169,6 +169,34 @@ is server-wide, persists across MAPDL connection changes, and applies when you c
 Python-session guidance. Native ``screenshot`` remains available unless another deployment
 restriction hides it.
 
+Limiting file access and executables
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Start the server with ``--workspace-root`` to keep file transfers and launched MAPDL
+instances inside one folder:
+
+.. code-block:: bash
+
+   python -m ansys.mapdl.mcp --disable-python --workspace-root /home/user/project \
+     --allowed-exec /opt/custom/ansys261
+
+When ``--workspace-root`` is set:
+
+- ``upload_file`` only reads files inside the folder.
+- ``download_file`` only writes inside the folder. With no ``target_dir``, the server's
+  current directory must be inside it.
+- ``launch_mapdl_session`` only accepts a ``run_location`` inside the folder.
+- ``launch_mapdl_session`` only accepts an ``exec_file`` that is a detected Ansys install or
+  listed with ``--allowed-exec``. Repeat ``--allowed-exec`` for each extra executable.
+
+Paths are resolved, following symbolic links and ``..``, before the check. Rejected calls
+return an error and do nothing. Without ``--workspace-root``, nothing changes.
+
+.. warning::
+   ``--workspace-root`` is not a sandbox. It only limits the tools listed above. While
+   Python execution is enabled or the MAPDL ``/SYS`` command is allowed, the client can still
+   read, write, and run anything the server user can. ``additional_switches`` is not checked.
+
 Capturing plots
 ~~~~~~~~~~~~~~~
 

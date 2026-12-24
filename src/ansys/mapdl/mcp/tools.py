@@ -130,6 +130,41 @@ class _TaskContext:
         return getattr(self._ctx, name)
 
 
+def _outside_workspace(ctx: Context, path: str) -> str | None:
+    """Return an error if ``--workspace-root`` is set and ``path`` resolves outside it."""
+    app_context = _app_context(ctx)
+    root = app_context.workspace_root if app_context is not None else None
+    if root and not Path(path).resolve().is_relative_to(Path(root).resolve()):
+        return f"Path '{path}' is outside the workspace root '{root}'. Nothing was done."
+    return None
+
+
+def _detected_mapdl_executables() -> list[str]:
+    """Return the MAPDL executables of the Ansys installs PyMAPDL detects."""
+    try:
+        from ansys.tools.common import path as ansys_path
+    except ImportError:
+        return []
+    return [
+        ansys_path.find_mapdl(version)[0]
+        for version in ansys_path.get_available_ansys_installations()
+    ]
+
+
+def _disallowed_exec(ctx: Context, exec_file: str) -> str | None:
+    """Return an error if ``--workspace-root`` is set and ``exec_file`` is not allowed."""
+    app_context = _app_context(ctx)
+    if app_context is None or not app_context.workspace_root:
+        return None
+    allowed = [*app_context.allowed_exec, *_detected_mapdl_executables()]
+    if Path(exec_file).resolve() in {Path(p).resolve() for p in allowed if p}:
+        return None
+    return (
+        f"'{exec_file}' is not an allowed MAPDL executable. Use a detected Ansys install "
+        "or ask the operator to add it with --allowed-exec. Nothing was launched."
+    )
+
+
 def _get_mapdl(ctx: Context) -> tuple[Any, str | None]:
     """Retrieve the active MAPDL instance from context, running all guards.
 
@@ -620,9 +655,13 @@ async def launch_mapdl_session(
         }
 
         if exec_file is not None:
+            if error := _disallowed_exec(ctx, exec_file):
+                return _text_result(error)
             kwargs["exec_file"] = exec_file
 
         if run_location is not None:
+            if error := _outside_workspace(ctx, run_location):
+                return _text_result(error)
             kwargs["run_location"] = run_location
 
         if additional_switches:
@@ -1176,6 +1215,9 @@ async def upload_file(ctx: Context, file_path: str) -> ToolResult:
     if error:
         return _text_result(error)
 
+    if error := _outside_workspace(ctx, file_path):
+        return _text_result(error)
+
     if not Path(file_path).is_file():
         return _text_result(f"File not found: '{file_path}'")
 
@@ -1232,6 +1274,10 @@ async def download_file(ctx: Context, file_name: str, target_dir: str | None = N
 
     >>> download_file(ctx, "file*")
     """
+    # The default target is the current directory, so it is checked too.
+    if error := _outside_workspace(ctx, target_dir or "."):
+        return _text_result(error)
+
     # Check target_dir exists
     if target_dir and not Path(target_dir).is_dir():
         error_msg = f"The folder {target_dir} doesn't exist. The file could not be downloaded."
