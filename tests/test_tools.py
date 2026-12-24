@@ -28,6 +28,7 @@ import pytest
 
 from ansys.mapdl.mcp import app
 from ansys.mapdl.mcp.tools import (
+    REQUIRES_MAPDL_TAG,
     check_mapdl_installed,
     check_mapdl_status,
     connect_to_mapdl,
@@ -43,6 +44,11 @@ from ansys.mapdl.mcp.tools import (
 @pytest.mark.unit
 class TestCheckMapdlStatus:
     """Tests for check_mapdl_status tool."""
+
+    @pytest.fixture(autouse=True)
+    def _enable_mapdl_tools(self):
+        # launcher() in test_cli/test_main disables these tools on the global app.
+        app.enable(tags={REQUIRES_MAPDL_TAG})
 
     def test_check_status_with_mapdl(self, mock_context):
         """Test checking MAPDL status when MAPDL is available."""

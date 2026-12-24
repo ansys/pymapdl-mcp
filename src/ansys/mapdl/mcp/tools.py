@@ -312,7 +312,9 @@ def check_mapdl_status(ctx: Context, include_image: bool = False) -> ToolResult:
     include_image : bool, optional
         If ``True``, also return a four-view ``EPLOT`` image of the current
         selection. Graphics settings are saved with ``/GSAVE`` before the plot
-        and restored with ``/GRESUME`` afterwards. Default is ``False``.
+        and restored with ``/GRESUME`` afterwards. The restore is partial: some
+        settings (for example ``/GROPT,CGRI`` and ``/EFACET``) are not restored.
+        Default is ``False``.
 
     Returns
     -------
