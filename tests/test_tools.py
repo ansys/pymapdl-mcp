@@ -28,6 +28,7 @@ import pytest
 
 from ansys.mapdl.mcp import app
 from ansys.mapdl.mcp.tools import (
+    REQUIRES_MAPDL_TAG,
     check_mapdl_installed,
     check_mapdl_status,
     connect_to_mapdl,
@@ -831,8 +832,13 @@ class TestRunMapdlCommand:
 class TestRunMultipleCommands:
     """Tests for run_multiple_mapdl_commands tool."""
 
+    @pytest.fixture(autouse=True)
+    def _enable_mapdl_tools(self):
+        # launcher() in test_cli/test_main disables these tools on the global app.
+        app.enable(tags={REQUIRES_MAPDL_TAG})
+
     async def test_output_sent_once(self, mock_mapdl):
-        """Each command and the output appear once, and structured content keeps its fields."""
+        """The MAPDL output appears once on the wire, in the text block only."""
         commands = ["/PREP7", "ET,1,SOLID185"]
         mock_mapdl._exited = False
         mock_mapdl._exiting = False
@@ -841,22 +847,17 @@ class TestRunMultipleCommands:
         async with Client(app) as client:
             app.context.mapdl = mock_mapdl
             try:
-                result = await client.call_tool(
+                result = await client.call_tool_mcp(
                     "run_multiple_mapdl_commands", {"commands": commands}
                 )
             finally:
                 app.context.mapdl = None
 
-        assert len(result.content) == 1
-        text = result.content[0].text
-        assert text.count("UNIQUE_MAPDL_OUTPUT") == 1
-        assert text.count("ET,1,SOLID185") == 1
-        assert result.structured_content == {
-            "success": True,
-            "commands_executed": commands,
-            "output": "UNIQUE_MAPDL_OUTPUT",
-        }
-        assert json.loads(text) == result.structured_content
+        assert result.model_dump_json().count("UNIQUE_MAPDL_OUTPUT") == 1
+        assert [c.type for c in result.content] == ["text"]
+        assert "UNIQUE_MAPDL_OUTPUT" in result.content[0].text
+        assert "ET,1,SOLID185" in result.content[0].text
+        assert result.structured_content == {"success": True, "commands_executed": commands}
 
     async def test_run_multiple_mapdl_commands_success(self, mock_context):
         """Test running multiple MAPDL commands successfully."""
@@ -868,11 +869,8 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         assert isinstance(result, ToolResult)
-        assert result.structured_content == {
-            "success": True,
-            "commands_executed": commands,
-            "output": "Commands executed",
-        }
+        assert result.structured_content == {"success": True, "commands_executed": commands}
+        assert "Commands executed" in result.content[0].text
 
         # Verify that MAPDL's input_strings method was called
         mock_context.request_context.lifespan_context.mapdl.input_strings.assert_called_once_with(
@@ -888,7 +886,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         assert result.structured_content["commands_executed"] == commands
-        assert result.structured_content["output"] == output
+        assert output in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_empty_list(self, mock_context):
         """Test running multiple commands with an empty list."""
@@ -1048,7 +1046,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         assert result.structured_content["commands_executed"] == commands
-        assert result.structured_content["output"] == ""
+        assert "Output:" not in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_none_output(self, mock_context):
         """Test running commands that return None."""
@@ -1058,7 +1056,7 @@ class TestRunMultipleCommands:
         result = await run_multiple_mapdl_commands(mock_context, commands)
 
         assert result.structured_content["commands_executed"] == commands
-        assert result.structured_content["output"] == ""
+        assert "Output:" not in result.content[0].text
 
     async def test_run_multiple_mapdl_commands_stderr_logging(self, mock_context):
         """Test that run_multiple_mapdl_commands logs messages."""

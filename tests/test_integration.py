@@ -271,7 +271,9 @@ class TestMapdlIntegration:
         msg = result.content[0].text
         # Either successful execution or error message
         assert (
-            '"success":true' in msg or "Error executing commands" in msg or "error" in msg.lower()
+            "Successfully executed" in msg
+            or "Error executing commands" in msg
+            or "error" in msg.lower()
         )
 
     async def test_multiple_commands_performance(self, real_context):
