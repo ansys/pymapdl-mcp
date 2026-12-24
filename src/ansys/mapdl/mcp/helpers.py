@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 def list_instances(
     instances: bool = False,
-    long: bool = False,
-    cmd: bool = False,
     location: bool = False,
 ) -> str:
     """
@@ -38,19 +36,14 @@ def list_instances(
 
     This function scans all running processes to identify ANSYS MAPDL instances
     that are using gRPC communication. It returns a formatted table with information
-    about each discovered instance.
+    about each discovered instance. Command lines are never included because they
+    can contain licence servers and paths.
 
     Parameters
     ----------
     instances : bool, optional
         If True, only show main MAPDL instances (exclude child processes).
         If False, show all MAPDL-related processes. Default is False.
-    long : bool, optional
-        If True, enable verbose output including command line and working directory.
-        This automatically sets both `cmd` and `location` to True. Default is False.
-    cmd : bool, optional
-        If True, include the command line arguments in the output table.
-        Default is False.
     location : bool, optional
         If True, include the working directory path in the output table.
         Default is False.
@@ -60,7 +53,7 @@ def list_instances(
     str
         A formatted table string containing information about MAPDL instances.
         The table includes columns for process name, status, gRPC port, PID,
-        and optionally command line and working directory based on the parameters.
+        and optionally the working directory.
 
     Notes
     -----
@@ -76,10 +69,7 @@ def list_instances(
     >>> print(list_instances())
 
     >>> # List only main instances with full details
-    >>> print(list_instances(instances=True, long=True))
-
-    >>> # List with command line information
-    >>> print(list_instances(cmd=True))
+    >>> print(list_instances(instances=True, location=True))
     """
     import psutil
     from tabulate import tabulate
@@ -124,18 +114,11 @@ def list_instances(
         except (psutil.NoSuchProcess, psutil.ZombieProcess):
             continue
 
-    # printing
-    if long:
-        cmd = True
-        location = True
-
     if instances:
         headers = ["Name", "Status", "gRPC port", "PID"]
     else:
         headers = ["Name", "Is Instance", "Status", "gRPC port", "PID"]
 
-    if cmd:
-        headers.append("Command line")
     if location:
         headers.append("Working directory")
 
@@ -152,9 +135,6 @@ def list_instances(
             proc_line.append(each_p.ansys_instance)
 
         proc_line.extend([each_p.status(), get_port(each_p), each_p.pid])
-
-        if cmd:
-            proc_line.append(" ".join(each_p.cmdline()))
 
         if location:
             try:
