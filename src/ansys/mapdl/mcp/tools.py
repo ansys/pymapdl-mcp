@@ -515,20 +515,8 @@ async def run_multiple_mapdl_commands(
             # Use input_strings for batch command execution
             result = mapdl.input_strings(valid_commands)
 
-            success_msg = (
-                f"Successfully executed {len(valid_commands)} MAPDL commands:\n"
-                f"Commands:\n"
-                + "\n".join(f"  {i + 1}. {cmd}" for i, cmd in enumerate(valid_commands))
-            )
-
-            if result:
-                success_msg += f"\n\nOutput:\n{result}"
-
+            # FastMCP mirrors structured_content as one JSON text block for text-only clients.
             return ToolResult(
-                [
-                    TextContent(type="text", text="True"),
-                    TextContent(type="text", text=success_msg),
-                ],
                 structured_content={
                     "success": True,
                     "commands_executed": valid_commands,

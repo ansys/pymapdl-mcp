@@ -162,8 +162,7 @@ class TestMapdlIntegration:
         result = await run_multiple_mapdl_commands(real_context, commands)
 
         assert isinstance(result, ToolResult)
-        assert "Successfully executed 4 MAPDL commands" in result.content[1].text
-        assert all(cmd in result.content[1].text for cmd in commands)
+        assert result.structured_content["commands_executed"] == commands
 
     async def test_real_run_multiple_mapdl_commands_with_geometry(self, real_context):
         """Test running multiple commands to create simple geometry."""
@@ -181,8 +180,7 @@ class TestMapdlIntegration:
 
         result = await run_multiple_mapdl_commands(real_context, commands)
 
-        assert "Successfully executed 5 MAPDL commands" in result.content[1].text
-        assert "BLC4,0,0,1,1,1" in result.content[1].text
+        assert result.structured_content["commands_executed"] == commands
 
     async def test_real_run_multiple_mapdl_commands_empty_list(self, real_context):
         """Test error handling with empty command list."""
@@ -203,7 +201,7 @@ class TestMapdlIntegration:
 
         # Test multiple commands
         result_multi = await run_multiple_mapdl_commands(real_context, commands)
-        assert "Successfully executed 3 MAPDL commands" in result_multi.content[1].text
+        assert result_multi.structured_content["success"] is True
 
         # Clear and test single commands
         await run_mapdl_command(real_context, "/CLEAR")
@@ -228,7 +226,7 @@ class TestMapdlIntegration:
 
         result = await run_multiple_mapdl_commands(real_context, commands)
 
-        assert "Successfully executed 50 MAPDL commands" in result.content[1].text
+        assert result.structured_content["success"] is True
 
         assert mapdl.geometry.get_keypoints(return_as_array=True).shape[0] == 50
 
@@ -248,7 +246,7 @@ class TestMapdlIntegration:
 
         result = await run_multiple_mapdl_commands(real_context, commands)
 
-        assert "Successfully executed 7 MAPDL commands" in result.content[1].text
+        assert result.structured_content["success"] is True
 
         assert mapdl.get_value("MAT", 0, "count") == 1.0
         assert mapdl.get_value("ETYP", 1, "attr", "enam") == 185.0
@@ -270,12 +268,10 @@ class TestMapdlIntegration:
 
         # Should get error message
         assert isinstance(result, ToolResult)
-        msg = result.content[0].text if len(result.content) == 1 else result.content[1].text
+        msg = result.content[0].text
         # Either successful execution or error message
         assert (
-            "Successfully executed" in msg
-            or "Error executing commands" in msg
-            or "error" in msg.lower()
+            '"success":true' in msg or "Error executing commands" in msg or "error" in msg.lower()
         )
 
     async def test_multiple_commands_performance(self, real_context):
@@ -290,7 +286,7 @@ class TestMapdlIntegration:
         result_multi = await run_multiple_mapdl_commands(real_context, commands)
         time_multi = time.time() - start_multi
 
-        assert "Successfully executed 4 MAPDL commands" in result_multi.content[1].text
+        assert result_multi.structured_content["success"] is True
 
         # Clear and time single commands approach
         await run_mapdl_command(real_context, "/CLEAR")
